@@ -150,7 +150,7 @@ jobs:
           set -euo pipefail
           mkdir logs
           for id in $(gh api "repos/$REPO/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs" --jq '.jobs[] | select(.status=="completed") | .id'); do
-            gh api "repos/$REPO/actions/jobs/$id/logs" > "logs/$id.log"
+            gh api --allow-escape-sequences "repos/$REPO/actions/jobs/$id/logs" > "logs/$id.log"
           done
           ls passwords/*/password logs
           for f in passwords/*/password; do

@@ -41,7 +41,8 @@ runs:
         set -euo pipefail
         git clone -q --depth 1 -b v2.10.3 https://github.com/letsencrypt/pebble /tmp/pebble
         cd /tmp/pebble && go build -o /tmp/pebble-bin ./cmd/pebble
-        PEBBLE_VA_ALWAYS_VALID=1 PEBBLE_WFE_NONCEREJECT=0 nohup /tmp/pebble-bin -config test/config/pebble-config.json > /tmp/pebble.log 2>&1 &
+        jq '.pebble.profiles |= map_values(.validityPeriod = 7776000)' test/config/pebble-config.json > /tmp/pebble-config.json
+        PEBBLE_VA_ALWAYS_VALID=1 PEBBLE_WFE_NONCEREJECT=0 nohup /tmp/pebble-bin -config /tmp/pebble-config.json > /tmp/pebble.log 2>&1 &
         cat /etc/ssl/certs/ca-certificates.crt test/certs/pebble.minica.pem > /tmp/ca-bundle.pem
         echo "SSL_CERT_FILE=/tmp/ca-bundle.pem" >> "$GITHUB_ENV"
         for _ in $(seq 30); do curl -sf --cacert test/certs/pebble.minica.pem https://localhost:14000/dir >/dev/null && exit 0; sleep 1; done

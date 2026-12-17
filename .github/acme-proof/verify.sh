@@ -42,9 +42,11 @@ if [ "$mode" = failure ]; then
   exit 0
 fi
 
-read -r subject enabled < <(az keyvault certificate show --vault-name "$KEY_VAULT_NAME" -n "$name" \
-  --query "[policy.x509CertificateProperties.subject, attributes.enabled]" -o tsv | paste -sd' ')
-[ "$subject" = "CN=$CSR_COMMON_NAME" ] && [ "$enabled" = true ] || fail "subject=$subject enabled=$enabled"
+# Pebble leaves the subject empty and puts the name in the SAN only
+read -r san enabled content_type < <(az keyvault certificate show --vault-name "$KEY_VAULT_NAME" -n "$name" \
+  --query "[policy.x509CertificateProperties.subjectAlternativeNames.dnsNames[0], attributes.enabled, policy.secretProperties.contentType]" -o tsv)
+[ "$san" = "$CSR_COMMON_NAME" ] && [ "$enabled" = true ] && [ "$content_type" = application/x-pkcs12 ] \
+  || fail "san=$san enabled=$enabled contentType=$content_type"
 az keyvault certificate download --vault-name "$KEY_VAULT_NAME" -n "$name" -f /tmp/proof/imported.pem
-openssl x509 -in /tmp/proof/imported.pem -noout -subject -issuer -enddate
+openssl x509 -in /tmp/proof/imported.pem -noout -ext subjectAltName -issuer -enddate
 ok "certificate imported, enabled and readable"
