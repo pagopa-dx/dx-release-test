@@ -9,7 +9,7 @@
     "@nx/oxlint": "^24.1.1",
     "@nx/vitest": "^24.1.1",
     "@pagopa/nx-docker": "gh:latest",
-    "@pagopa/nx-terraform": "gh:latest",
+    "@pagopa/nx-terraform": "file:vendor/pagopa-nx-terraform-0.5.17.tgz",
     "@pagopa/oxlint-config": "gh:latest",
     "nx": "24.1.1",
     "oxfmt": "^0.83.0",

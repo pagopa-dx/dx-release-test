@@ -92,6 +92,12 @@
         "additionalEnvironments": [],
         "initTarget": {
           "platforms": ["linux_amd64"]
+        },
+        "publish": {
+          "mode": "github",
+          "github": {
+            "owner": "pagopa-dx"
+          }
         }
       }
     },
