@@ -1,0 +1,109 @@
+{
+  "$schema": "./node_modules/nx/schemas/nx-schema.json",
+  "parallel": 10,
+  "targetDefaults": {
+    "lint": [
+      {
+        "filter": {
+          "plugin": "@nx/oxlint"
+        },
+        "dependsOn": ["^build"],
+        "options": {
+          "args": "--fix"
+        },
+        "configurations": {
+          "ci": {
+            "args": ""
+          }
+        }
+      },
+      {
+        "cache": true
+      }
+    ],
+    "test": {
+      "configurations": {
+        "ci": {
+          "coverage": true
+        }
+      },
+      "cache": true
+    },
+    "build": {
+      "cache": true
+    }
+  },
+  "release": {
+    "versionPlans": true,
+    "projectsRelationship": "independent",
+    "version": {},
+    "changelog": {
+      "projectChangelogs": {
+        "createRelease": false,
+        "file": "{projectRoot}/CHANGELOG.md",
+        "renderOptions": {
+          "authors": true,
+          "applyUsernameToAuthors": true,
+          "commitReferences": true,
+          "versionTitleDate": true
+        }
+      }
+    },
+    "git": {
+      "commit": false,
+      "tag": true,
+      "stageChanges": false
+    },
+    "releaseTag": {
+      "pattern": "{projectName}@{version}"
+    }
+  },
+  "plugins": [
+    {
+      "plugin": "@nx/vitest",
+      "options": {
+        "testTargetName": "test"
+      },
+      "include": ["apps/**", "packages/**"]
+    },
+    {
+      "plugin": "@nx/oxlint",
+      "options": {
+        "targetName": "lint"
+      }
+    },
+    {
+      "plugin": "@nx/js/typescript",
+      "options": {
+        "typecheck": {
+          "targetName": "typecheck"
+        },
+        "build": {
+          "targetName": "build",
+          "buildDepsName": "build-deps",
+          "watchDepsName": "watch-deps"
+        }
+      }
+    },
+    {
+      "plugin": "@pagopa/nx-terraform",
+      "include": ["infra/**"],
+      "options": {
+        "additionalEnvironments": [],
+        "initTarget": {
+          "platforms": ["linux_amd64"]
+        }
+      }
+    },
+    {
+      "plugin": "@pagopa/nx-docker"
+    }
+  ],
+  "pluginsConfig": {
+    "@nx/js": {
+      "projectsAffectedByDependencyUpdates": "auto"
+    }
+  },
+  "analytics": false,
+  "neverConnectToCloud": true
+}
