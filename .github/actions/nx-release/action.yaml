@@ -1,0 +1,274 @@
+name: "Nx Release Manager"
+description: "Creates/updates Version Packages PR from Nx version plans, or publishes releases on push to the base branch."
+
+inputs:
+  github-token:
+    description: "Pre-generated GitHub App installation token"
+    required: true
+  app-slug:
+    description: "GitHub App slug associated with github-token"
+    required: true
+  app-client-id:
+    description: "GitHub App client ID for Terraform releases"
+    required: false
+  app-private-key:
+    description: "GitHub App private key for the Terraform publish token"
+    required: false
+  base-branch:
+    description: "Base branch where release flow runs"
+    required: false
+    default: "main"
+outputs:
+  pull-request-number:
+    description: "PR number created/updated for Version Packages"
+    value: ${{ steps.create-pr.outputs.pull-request-number }}
+  pull-request-url:
+    description: "PR URL created/updated for Version Packages"
+    value: ${{ steps.create-pr.outputs.pull-request-url }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Determine release mode from version plans
+      id: release-mode
+      shell: bash
+      env:
+        BEFORE_SHA: ${{ github.event.before }}
+        GITHUB_EVENT_NAME: ${{ github.event_name }}
+      run: |
+        set -euo pipefail
+
+        if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+          echo "mode=publish-all" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+          echo "mode=warn-pr" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        CHANGED_VERSION_PLAN_FILES=$(git diff --name-only "$BEFORE_SHA" "$GITHUB_SHA" -- .nx/version-plans | wc -l | tr -d ' ')
+        if [[ "$CHANGED_VERSION_PLAN_FILES" == "0" ]]; then
+          echo "mode=skip" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        VERSION_PLAN_FILE_COUNT=0
+        if [[ -d .nx/version-plans ]]; then
+          VERSION_PLAN_FILE_COUNT=$(find .nx/version-plans -type f | wc -l | tr -d ' ')
+        fi
+
+        if [[ "$VERSION_PLAN_FILE_COUNT" == "0" ]]; then
+          echo "mode=publish" >> "$GITHUB_OUTPUT"
+        else
+          echo "mode=create-pr" >> "$GITHUB_OUTPUT"
+        fi
+
+    # warn-pr only upserts a PR comment. The other modes create commits, tags,
+    # or releases, so only they need a Git author identity.
+    - name: Resolve GitHub App bot identity
+      if: steps.release-mode.outputs.mode == 'create-pr' || steps.release-mode.outputs.mode == 'publish' || steps.release-mode.outputs.mode == 'publish-all'
+      id: app-bot
+      shell: bash
+      env:
+        APP_SLUG: ${{ inputs.app-slug }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        set -euo pipefail
+
+        bot_login="${APP_SLUG}[bot]"
+        bot_user_id="$(gh api "/users/${bot_login}" --jq .id)"
+
+        # Keep the standard GitHub App bot noreply identity so downstream git
+        # config produces a single recognizable bot author in PRs and releases.
+        echo "login=${bot_login}" >> "$GITHUB_OUTPUT"
+        echo "email=${bot_user_id}+${bot_login}@users.noreply.github.com" >> "$GITHUB_OUTPUT"
+
+    # release commits, tags, and GitHub Releases should appear as authored by
+    # the GitHub App bot, while the warn-pr path should remain a plain PR comment
+    # flow and must not alter the repository git identity.
+    - name: Configure Git user
+      if: steps.release-mode.outputs.mode == 'create-pr' || steps.release-mode.outputs.mode == 'publish' || steps.release-mode.outputs.mode == 'publish-all'
+      shell: bash
+      env:
+        BOT_LOGIN: ${{ steps.app-bot.outputs.login }}
+        BOT_EMAIL: ${{ steps.app-bot.outputs.email }}
+      run: |
+        git config user.name "$BOT_LOGIN"
+        git config user.email "$BOT_EMAIL"
+
+    - name: Warn missing version plan coverage on pull request
+      if: steps.release-mode.outputs.mode == 'warn-pr'
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        set -euo pipefail
+        node "$ACTION_PATH/scripts/dist/warn-version-plan-coverage-pr.js"
+
+    - name: Create or update Version Packages PR
+      if: steps.release-mode.outputs.mode == 'create-pr'
+      id: create-pr
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        BASE_BRANCH: ${{ inputs.base-branch }}
+        RELEASE_BRANCH: "nx-release/main"
+        PR_TITLE: "Version Packages"
+        COMMIT_MESSAGE: "Version Packages"
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        set -euo pipefail
+
+        git fetch origin "$BASE_BRANCH" "$RELEASE_BRANCH" 2>/dev/null || true
+        git checkout -B "$RELEASE_BRANCH" "origin/$BASE_BRANCH"
+
+        git tag -l | sort > /tmp/nx-tags-before.txt
+
+        npx nx release --preid rc --skip-publish
+
+        # Capture the exact tags Nx just created locally (not pushed yet).
+        # comm -13 outputs lines in the second file only = new tags.
+        NEW_TAGS=$(comm -13 /tmp/nx-tags-before.txt <(git tag -l | sort) | grep -v '^$' || true)
+        rm -f /tmp/nx-tags-before.txt
+
+        # Check if any files changed
+        if git diff HEAD --quiet; then
+          echo "pull-request-number=" >> "$GITHUB_OUTPUT"
+          echo "pull-request-url=" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        # Resolve tag → project root path via nx (used for changelog extraction and
+        # GitHub Release notes). Must run before manage-version-pr so paths are available.
+        RELEASE_TAGS=$(NEW_TAGS="$NEW_TAGS" node "$ACTION_PATH/scripts/dist/extract-tags.js")
+
+        # Commit and push the version changes (bump + changelog)
+        git add -A
+        git commit -m "$COMMIT_MESSAGE"
+        if ! git push --force-with-lease origin "$RELEASE_BRANCH" 2>/tmp/nx-release-push.err; then
+          cat /tmp/nx-release-push.err >&2
+
+          if grep -Eq 'Permission to .+ denied to .+\[bot\]' /tmp/nx-release-push.err; then
+            echo "::error::GitHub App authentication succeeded, but the installation token could not push to ${GITHUB_REPOSITORY}. Check the installation's effective contents:write permission on this repository, make sure any newly granted app permissions were approved on the installation, and verify that no repository ruleset or branch protection blocks pushes to ${RELEASE_BRANCH}." >&2
+          fi
+
+          exit 1
+        fi
+        rm -f /tmp/nx-release-push.err
+
+        # Create or update PR (script writes to GITHUB_OUTPUT)
+        RELEASE_TAGS="$RELEASE_TAGS" node "$ACTION_PATH/scripts/dist/manage-version-pr.js"
+
+    - name: Log in to GitHub Container Registry
+      if: steps.release-mode.outputs.mode == 'publish' || steps.release-mode.outputs.mode == 'publish-all'
+      uses: docker/login-action@06fb636fac595d6fb4b28a5dfcb21a6f5091859c # v4.5.0
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+
+    # The workflow token needs packages:write to publish to GitHub Packages.
+    - name: Setup npm registry
+      if: steps.release-mode.outputs.mode == 'publish' || steps.release-mode.outputs.mode == 'publish-all'
+      uses: pagopa/dx/actions/setup-npm-registry@5df2d36d9aaf2e98644c7b3df45148a61bbf8e94
+      with:
+        token: ${{ github.token }}
+
+    - name: Select and build release projects
+      if: steps.release-mode.outputs.mode == 'publish' || steps.release-mode.outputs.mode == 'publish-all'
+      id: publish
+      shell: bash
+      env:
+        USE_APP: ${{ inputs.app-client-id != '' }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        ACTION_PATH: ${{ github.action_path }}
+        BASE_BRANCH: ${{ inputs.base-branch }}
+        RELEASE_MODE: ${{ steps.release-mode.outputs.mode }}
+      run: |
+        set -euo pipefail
+
+        if [[ "$RELEASE_MODE" == "publish-all" ]]; then
+          # workflow_dispatch: publish every project with an Nx Release publisher.
+          PUBLISHER_PROJECTS=$(target=nx-release-publish node "$ACTION_PATH/scripts/dist/select-projects-with-target.js")
+        else
+          # push mode: extract projects from the latest merged Version Packages PR
+          LATEST_PR_NUMBER=$(gh pr list --state merged --base "$BASE_BRANCH" --head "nx-release/main" --limit 1 --json number --jq '.[0].number // empty' 2>/dev/null || true)
+
+          if ! [[ "$LATEST_PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::Could not find a merged Version Packages PR on base branch '$BASE_BRANCH'. Push mode requires a merged PR to determine target projects." >&2
+            exit 1
+          fi
+
+          VERSIONED_PROJECTS=$(PR_NUMBER="$LATEST_PR_NUMBER" node "$ACTION_PATH/scripts/dist/extract-projects-to-build.js")
+          if [[ -z "${VERSIONED_PROJECTS:-}" ]]; then
+            echo "No versioned projects found in the latest Version Packages PR. Skipping build/publish but proceeding to tag/release sync."
+            echo "published=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          PUBLISHER_PROJECTS=$(projects="$VERSIONED_PROJECTS" target=nx-release-publish node "$ACTION_PATH/scripts/dist/select-projects-with-target.js")
+        fi
+
+        if [[ -z "${PUBLISHER_PROJECTS:-}" ]]; then
+          echo "No versioned projects expose nx-release-publish. Skipping build/publish but proceeding to tag/release sync."
+          echo "published=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        BUILD_PROJECTS=$(projects="$PUBLISHER_PROJECTS" target=build node "$ACTION_PATH/scripts/dist/select-projects-with-target.js")
+        if [[ -n "${BUILD_PROJECTS:-}" ]]; then
+          npx nx run-many --target=build --projects="$BUILD_PROJECTS"
+        fi
+        echo "projects=$PUBLISHER_PROJECTS" >> "$GITHUB_OUTPUT"
+        if [[ "$USE_APP" == "true" ]]; then
+          npx nx graph --file=stdout | jq -r --arg projects "$PUBLISHER_PROJECTS" \
+            -f "$ACTION_PATH/scripts/terraform-repositories.jq" >> "$GITHUB_OUTPUT"
+        fi
+
+        echo "published=true" >> "$GITHUB_OUTPUT"
+
+    - name: Generate Terraform publish token
+      id: terraform-token
+      if: steps.publish.outputs.repositories != ''
+      uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+      with:
+        client-id: ${{ inputs.app-client-id }}
+        private-key: ${{ inputs.app-private-key }}
+        owner: ${{ steps.publish.outputs.owner }}
+        repositories: ${{ steps.publish.outputs.repositories }}
+        permission-contents: write
+
+    - name: Explain Terraform token failure
+      if: failure() && steps.terraform-token.outcome == 'failure'
+      shell: bash
+      env:
+        OWNER: ${{ steps.publish.outputs.owner }}
+        REPOS: ${{ steps.publish.outputs.repositories }}
+      run: echo "::error::Check that these repositories exist under $OWNER and grant the App Contents write access to them - $REPOS"
+
+    - name: Publish with Nx release
+      if: steps.publish.outputs.projects != ''
+      shell: bash
+      env:
+        NPM_CONFIG_PROVENANCE: true
+        GH_TOKEN: ${{ inputs.github-token }}
+        NX_TERRAFORM_GITHUB_TOKEN: ${{ steps.terraform-token.outputs.token }}
+        PUBLISHER_PROJECTS: ${{ steps.publish.outputs.projects }}
+      run: |
+        if [[ -z "$NX_TERRAFORM_GITHUB_TOKEN" ]]; then unset NX_TERRAFORM_GITHUB_TOKEN; fi
+        npx nx release publish --projects="$PUBLISHER_PROJECTS"
+
+    - name: Sync Git Tags and GitHub Releases
+      if: steps.publish.outputs.published == 'true'
+      id: tags
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        BASE_BRANCH: ${{ inputs.base-branch }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        set -euo pipefail
+        node "$ACTION_PATH/scripts/dist/sync-tags-releases.js"

@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: "Environment to deploy to (e.g., app-prod-cd)"
+        required: true
+        type: string
+        default: "app-prod-cd"
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-26.04
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: write
+      id-token: write
+      packages: write
+      pull-requests: write
+    steps:
+      - name: Generate GitHub App token
+        id: generate-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ secrets.SMOKE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SMOKE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-tags: "true"
+          fetch-depth: 0
+          token: ${{ steps.generate-token.outputs.token }}
+
+      - name: Setup Node.js
+        uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        with:
+          install_args: "node pnpm"
+          minimum_release_age: 7d
+
+      - name: Setup Nx Workspace
+        uses: pagopa/dx/actions/setup-nx-workspace@5df2d36d9aaf2e98644c7b3df45148a61bbf8e94
+
+      - name: Install Node.js dependencies
+        run: pnpm ci
+
+      - name: Nx Publish
+        uses: ./.github/actions/nx-release
+        with:
+          app-client-id: ${{ secrets.SMOKE_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.SMOKE_APP_PRIVATE_KEY }}
+          app-slug: ${{ steps.generate-token.outputs.app-slug }}
+          github-token: ${{ steps.generate-token.outputs.token }}
