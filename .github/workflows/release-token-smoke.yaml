@@ -1,0 +1,47 @@
+# Non-publishing projection of local candidate sources.
+# .github/workflows/release-v2.yaml: 8f9a98c9e8268e2a0ae37404467e934f58e8e9ba70df859e23b96eaa6cdae628
+# actions/nx-release/action.yaml: 9f56019adc0a08f9ca2eed7ee7ca8993addeb525916d7f0e8a99916cd41229ed
+# actions/nx-release/scripts/terraform-repositories.jq: e76217b4e8391b3e0403abbd51d7d8559a38e4c848d4415ee72bd658b85ba48a
+name: Release token smoke (no publish)
+'on':
+  workflow_dispatch: {}
+permissions: {}
+jobs:
+  smoke:
+    environment: release-smoke
+    if: github.repository == 'pagopa-dx/dx-release-test' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mint token for this sandbox only
+        id: terraform-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1
+        with:
+          client-id: ${{ secrets.SMOKE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SMOKE_APP_PRIVATE_KEY }}
+          owner: pagopa-dx
+          repositories: dx-release-test
+          permission-contents: write
+      - name: Verify exact repository scope
+        env:
+          GH_TOKEN: ${{ steps.terraform-token.outputs.token }}
+          GH_HOST: github.com
+        run: |-
+          set -euo pipefail
+          gh api --paginate /installation/repositories --jq '.repositories[].full_name' > "$RUNNER_TEMP/smoke-repositories"
+          [[ "$(cat "$RUNNER_TEMP/smoke-repositories")" == "pagopa-dx/dx-release-test" ]]
+          echo "Installation token can access only pagopa-dx/dx-release-test."
+      - name: Run candidate publish shell with Nx stub
+        shell: bash
+        env:
+          NX_TERRAFORM_GITHUB_TOKEN: ${{ steps.terraform-token.outputs.token }}
+          PUBLISHER_PROJECTS: smoke
+          EXPECT_TOKEN: present
+        run: |
+          npx() {
+            [[ "$*" == "nx release publish --projects=smoke" ]] || return 1
+            [[ -z "${GH_APP_KEY+x}${GH_APP_CLIENT_ID+x}${INPUT_PRIVATE_KEY+x}" ]] || return 1
+            if printenv INPUT_PRIVATE-KEY >/dev/null; then return 1; fi
+            [[ "${NX_TERRAFORM_GITHUB_TOKEN:+present}" == "$EXPECT_TOKEN" ]]
+          }
+          if [[ -z "$NX_TERRAFORM_GITHUB_TOKEN" ]]; then unset NX_TERRAFORM_GITHUB_TOKEN; fi
+          npx nx release publish --projects="$PUBLISHER_PROJECTS"
