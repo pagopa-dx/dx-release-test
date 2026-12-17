@@ -1,0 +1,47 @@
+name: Generate TLS Certificate
+
+on:
+  workflow_call:
+    inputs:
+      force_renewal:
+        description: "Force certificate renewal"
+        required: false
+        default: false
+        type: boolean
+      key_vault_name:
+        description: "Azure Key Vault name"
+        required: true
+        type: string
+      csr_common_name:
+        description: "Common Name for the CSR"
+        required: true
+        type: string
+      dns_zone:
+        description: "DNS Zone for the domain"
+        required: true
+        type: string
+      dns_zone_resource_group:
+        description: "Resource Group of the DNS Zone"
+        required: true
+        type: string
+      environment:
+        description: "Environment prefix; the Let's Encrypt secrets must be in {environment}-cd"
+        required: false
+        default: "infra-prod"
+        type: string
+
+jobs:
+  renew-certificate:
+    name: Create or Renew Certificate
+    runs-on: ubuntu-24.04
+    environment: ${{ inputs.environment }}-cd
+    permissions:
+      id-token: write
+    steps:
+      - name: Let's Encrypt secrets visible in the -cd environment
+        env:
+          KEY: ${{ secrets.LETS_ENCRYPT_PRIVATE_KEY_JSON }}
+          REG: ${{ secrets.LETS_ENCRYPT_REGISTRATION_JSON }}
+        run: |
+          [ -n "$KEY" ] && [ -n "$REG" ] || { echo "::error::secrets not visible"; exit 1; }
+          echo "✅ both secrets visible in $GITHUB_JOB (environment ${{ inputs.environment }}-cd)"

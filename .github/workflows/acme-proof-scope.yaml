@@ -1,0 +1,29 @@
+name: Let's Encrypt secret scope proof
+
+on:
+  push:
+    branches: [acme-proof/**]
+    paths: [.github/workflows/acme-proof-scope.yaml, .github/workflows/release-certificate-probe.yaml]
+
+jobs:
+  non-cd-job:
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          KEY: ${{ secrets.LETS_ENCRYPT_PRIVATE_KEY_JSON }}
+          REG: ${{ secrets.LETS_ENCRYPT_REGISTRATION_JSON }}
+        run: |
+          [ -z "$KEY" ] && [ -z "$REG" ] || { echo "::error::secrets visible outside the -cd environment"; exit 1; }
+          echo "✅ secrets empty in a job without environment"
+
+  cd-environment-via-reusable-workflow:
+    permissions:
+      id-token: write
+    uses: ./.github/workflows/release-certificate-probe.yaml
+    secrets: inherit
+    with:
+      key_vault_name: unused
+      csr_common_name: unused
+      dns_zone: unused
+      dns_zone_resource_group: unused
+      environment: acme-proof

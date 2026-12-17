@@ -3,6 +3,7 @@ name: Renew TLS certificate proof
 on:
   push:
     branches: [acme-proof/**]
+    paths-ignore: [.github/workflows/acme-proof-scope.yaml, .github/workflows/release-certificate-probe.yaml]
   workflow_dispatch:
 
 env:
