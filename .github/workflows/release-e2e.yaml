@@ -50,5 +50,9 @@ jobs:
       packages: write
       pull-requests: write
     uses: ./.github/workflows/_release-v2-candidate.yaml
+    # Environment secrets reach a called workflow only when the caller passes them.
+    secrets:
+      SMOKE_APP_CLIENT_ID: ${{ secrets.SMOKE_APP_CLIENT_ID }}
+      SMOKE_APP_PRIVATE_KEY: ${{ secrets.SMOKE_APP_PRIVATE_KEY }}
     with:
       environment: release-smoke
