@@ -45,7 +45,7 @@ jobs:
       - name: Check DNS challenge record removed
         if: always()
         run: |
-          records=$(az network dns record-set txt list -g dx-d-itn-acmeproof-rg-01 -z "${{ vars.DNS_ZONE }}" --query "length(@)" -o tsv)
+          records=$(az network dns record-set txt list -g dx-d-itn-acmeproof-rg-01 -z "${{ vars.DNS_ZONE }}" --query "length([?name=='_acme-challenge.${CSR_COMMON_NAME%%.*}'])" -o tsv)
           [ "$records" = 0 ] && echo "✅ no TXT records left" || { echo "::error::$records TXT records left"; exit 1; }
       - if: always()
         uses: actions/upload-artifact@v4
@@ -149,7 +149,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir logs
-          for id in $(gh api "repos/$REPO/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs" --jq '.jobs[] | select(.status=="completed") | .id'); do
+          for id in $(gh api "repos/$REPO/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs" --jq '.jobs[] | select(.status=="completed" and .conclusion!="skipped") | .id'); do
             gh api --allow-escape-sequences "repos/$REPO/actions/jobs/$id/logs" > "logs/$id.log"
           done
           ls passwords/*/password logs

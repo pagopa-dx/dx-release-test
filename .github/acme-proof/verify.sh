@@ -43,8 +43,10 @@ if [ "$mode" = failure ]; then
 fi
 
 # Pebble leaves the subject empty and puts the name in the SAN only
-read -r san enabled content_type < <(az keyvault certificate show --vault-name "$KEY_VAULT_NAME" -n "$name" \
-  --query "[policy.x509CertificateProperties.subjectAlternativeNames.dnsNames[0], attributes.enabled, policy.secretProperties.contentType]" -o tsv)
+q() { az keyvault certificate show --vault-name "$KEY_VAULT_NAME" -n "$name" --query "$1" -o tsv; }
+san=$(q "policy.x509CertificateProperties.subjectAlternativeNames.dnsNames[0]")
+enabled=$(q attributes.enabled)
+content_type=$(q policy.secretProperties.contentType)
 [ "$san" = "$CSR_COMMON_NAME" ] && [ "$enabled" = true ] && [ "$content_type" = application/x-pkcs12 ] \
   || fail "san=$san enabled=$enabled contentType=$content_type"
 az keyvault certificate download --vault-name "$KEY_VAULT_NAME" -n "$name" -f /tmp/proof/imported.pem
