@@ -1,0 +1,159 @@
+name: Renew TLS certificate proof
+
+on:
+  push:
+    branches: [acme-proof/**]
+  workflow_dispatch:
+
+env:
+  LETS_ENCRYPT_DIRECTORY_URL: https://localhost:14000/dir
+  AZURE_CORE_ONLY_SHOW_ERRORS: "true"
+
+jobs:
+  renew:
+    runs-on: ubuntu-24.04
+    environment: acme-proof-cd
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      CSR_COMMON_NAME: renew-${{ github.run_id }}-${{ github.run_attempt }}.${{ vars.DNS_ZONE }}
+      KEY_VAULT_NAME: ${{ vars.KEY_VAULT_NAME }}
+    outputs:
+      cn: ${{ env.CSR_COMMON_NAME }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: setup
+        uses: ./.github/actions/acme-proof-setup
+      - id: renew
+        uses: ./actions/renew-tls-certificate
+        with:
+          key_vault_name: ${{ vars.KEY_VAULT_NAME }}
+          csr_common_name: ${{ env.CSR_COMMON_NAME }}
+          dns_zone: ${{ vars.DNS_ZONE }}
+          dns_zone_resource_group: dx-d-itn-acmeproof-rg-01
+          arm_client_id: ${{ vars.ARM_CLIENT_ID }}
+          arm_subscription_id: ${{ vars.ARM_SUBSCRIPTION_ID }}
+          arm_tenant_id: ${{ vars.ARM_TENANT_ID }}
+          lets_encrypt_private_key_json: ${{ steps.setup.outputs.private_key_json }}
+          lets_encrypt_registration_json: ${{ steps.setup.outputs.registration_json }}
+      - name: Verify
+        if: always()
+        run: .github/acme-proof/verify.sh success
+      - name: Check DNS challenge record removed
+        if: always()
+        run: |
+          records=$(az network dns record-set txt list -g dx-d-itn-acmeproof-rg-01 -z "${{ vars.DNS_ZONE }}" --query "length(@)" -o tsv)
+          [ "$records" = 0 ] && echo "✅ no TXT records left" || { echo "::error::$records TXT records left"; exit 1; }
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: password-renew
+          path: /tmp/proof/password
+          retention-days: 1
+
+  already-valid:
+    needs: renew
+    runs-on: ubuntu-24.04
+    environment: acme-proof-cd
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      CSR_COMMON_NAME: ${{ needs.renew.outputs.cn }}
+      KEY_VAULT_NAME: ${{ vars.KEY_VAULT_NAME }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/acme-proof-setup
+        with:
+          pebble: "false"
+      - id: renew
+        uses: ./actions/renew-tls-certificate
+        with:
+          key_vault_name: ${{ vars.KEY_VAULT_NAME }}
+          csr_common_name: ${{ env.CSR_COMMON_NAME }}
+          dns_zone: ${{ vars.DNS_ZONE }}
+          dns_zone_resource_group: dx-d-itn-acmeproof-rg-01
+          arm_client_id: ${{ vars.ARM_CLIENT_ID }}
+          arm_subscription_id: ${{ vars.ARM_SUBSCRIPTION_ID }}
+          arm_tenant_id: ${{ vars.ARM_TENANT_ID }}
+          lets_encrypt_private_key_json: "{}"
+          lets_encrypt_registration_json: "{}"
+      - name: Verify
+        if: always()
+        env:
+          RENEW: ${{ steps.renew.outputs.renew_certificate }}
+        run: |
+          .github/acme-proof/verify.sh skip
+          versions=$(az keyvault certificate list-versions --vault-name "$KEY_VAULT_NAME" -n "${CSR_COMMON_NAME//./-}" --query "length(@)" -o tsv)
+          [ "$versions" = 1 ] && echo "✅ still one certificate version" || { echo "::error::$versions versions"; exit 1; }
+
+  upload-fails:
+    runs-on: ubuntu-24.04
+    environment: acme-proof-cd
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      CSR_COMMON_NAME: fail-${{ github.run_id }}-${{ github.run_attempt }}.${{ vars.DNS_ZONE }}
+      KEY_VAULT_NAME: dxnokv${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: setup
+        uses: ./.github/actions/acme-proof-setup
+      - id: renew
+        continue-on-error: true
+        uses: ./actions/renew-tls-certificate
+        with:
+          key_vault_name: ${{ env.KEY_VAULT_NAME }}
+          csr_common_name: ${{ env.CSR_COMMON_NAME }}
+          dns_zone: ${{ vars.DNS_ZONE }}
+          dns_zone_resource_group: dx-d-itn-acmeproof-rg-01
+          arm_client_id: ${{ vars.ARM_CLIENT_ID }}
+          arm_subscription_id: ${{ vars.ARM_SUBSCRIPTION_ID }}
+          arm_tenant_id: ${{ vars.ARM_TENANT_ID }}
+          lets_encrypt_private_key_json: ${{ steps.setup.outputs.private_key_json }}
+          lets_encrypt_registration_json: ${{ steps.setup.outputs.registration_json }}
+      - name: Verify
+        if: always()
+        env:
+          OUTCOME: ${{ steps.renew.outcome }}
+        run: .github/acme-proof/verify.sh failure
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: password-upload-fails
+          path: /tmp/proof/password
+          retention-days: 1
+
+  logs-free-of-password:
+    needs: [renew, already-valid, upload-fails]
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: password-*
+          path: passwords
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir logs
+          for id in $(gh api "repos/$REPO/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs" --jq '.jobs[] | select(.status=="completed") | .id'); do
+            gh api "repos/$REPO/actions/jobs/$id/logs" > "logs/$id.log"
+          done
+          ls passwords/*/password logs
+          for f in passwords/*/password; do
+            if grep -rqF "$(cat "$f")" logs; then echo "::error::password from $f found in logs"; exit 1; fi
+          done
+          echo "✅ $(ls passwords | wc -l) passwords absent from $(ls logs | wc -l) job logs"

@@ -1,0 +1,67 @@
+name: ACME proof setup
+description: Starts a local Pebble ACME server and records argv/permissions of the renewal
+inputs:
+  pebble:
+    description: Start Pebble and create an ACME account
+    default: "true"
+outputs:
+  private_key_json:
+    value: ${{ steps.account.outputs.private_key_json }}
+  registration_json:
+    value: ${{ steps.account.outputs.registration_json }}
+runs:
+  using: composite
+  steps:
+    - name: Instrument openssl/az argv, temp permissions and process table
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p /tmp/proof/wrap
+        real_openssl=$(command -v openssl); real_az=$(command -v az)
+        printf '#!/bin/bash\necho "openssl $*" >> /tmp/proof/argv.log\nexec %s "$@"\n' "$real_openssl" > /tmp/proof/wrap/openssl
+        # only keyvault calls are logged: az login argv carries the OIDC token
+        printf '#!/bin/bash\ncase "$*" in *keyvault*) echo "az $*" >> /tmp/proof/argv.log ;; esac\nexec %s "$@"\n' "$real_az" > /tmp/proof/wrap/az
+        chmod +x /tmp/proof/wrap/*
+        echo /tmp/proof/wrap >> "$GITHUB_PATH"
+        touch /tmp/proof/argv.log /tmp/proof/perm.log /tmp/proof/ps.log
+        nohup bash -c 'while :; do
+          for d in "$RUNNER_TEMP"/renew-tls-certificate.*; do
+            [ -d "$d" ] || continue
+            stat -c "%a %n" "$d" "$d"/* >> /tmp/proof/perm.log 2>/dev/null || true
+            [ -s "$d/pfx-password" ] && cp "$d/pfx-password" /tmp/proof/password 2>/dev/null || true
+            ps -eo args | grep -E "pkcs12|keyvault|passout|password" >> /tmp/proof/ps.log || true
+          done
+          sleep 0.02
+        done' >/dev/null 2>&1 &
+
+    - name: Start Pebble
+      if: inputs.pebble == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        git clone -q --depth 1 -b v2.10.3 https://github.com/letsencrypt/pebble /tmp/pebble
+        cd /tmp/pebble && go build -o /tmp/pebble-bin ./cmd/pebble
+        PEBBLE_VA_ALWAYS_VALID=1 PEBBLE_WFE_NONCEREJECT=0 nohup /tmp/pebble-bin -config test/config/pebble-config.json > /tmp/pebble.log 2>&1 &
+        cat /etc/ssl/certs/ca-certificates.crt test/certs/pebble.minica.pem > /tmp/ca-bundle.pem
+        echo "SSL_CERT_FILE=/tmp/ca-bundle.pem" >> "$GITHUB_ENV"
+        for _ in $(seq 30); do curl -sf --cacert test/certs/pebble.minica.pem https://localhost:14000/dir >/dev/null && exit 0; sleep 1; done
+        cat /tmp/pebble.log; exit 1
+
+    - name: Create Pebble ACME account
+      id: account
+      if: inputs.pebble == 'true'
+      shell: bash
+      env:
+        SSL_CERT_FILE: /tmp/ca-bundle.pem
+      run: |
+        set -euo pipefail
+        python3 -m venv /tmp/account-venv
+        /tmp/account-venv/bin/pip install -q --require-hashes -r actions/renew-tls-certificate/le_renew_ssl_certificate_python_requirements.txt
+        mkdir -p /tmp/account
+        /tmp/account-venv/bin/python actions/renew-tls-certificate/le_create_acme_test_account.py \
+          --directory-url https://localhost:14000/dir \
+          --private-key-out /tmp/account/private_key.json --registration-out /tmp/account/registration.json
+        {
+          printf 'private_key_json=%s\n' "$(cat /tmp/account/private_key.json)"
+          printf 'registration_json=%s\n' "$(cat /tmp/account/registration.json)"
+        } >> "$GITHUB_OUTPUT"

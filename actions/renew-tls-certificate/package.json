@@ -1,0 +1,21 @@
+{
+  "name": "renew-tls-certificate",
+  "version": "0.0.10",
+  "private": true,
+  "description": "Checks whether a certificate stored in Azure Key Vault is expiring and renews it via Let's Encrypt if needed.",
+  "keywords": [
+    "action",
+    "azure",
+    "certificate",
+    "dx",
+    "github",
+    "key-vault",
+    "lets-encrypt",
+    "tls"
+  ],
+  "type": "module",
+  "scripts": {
+    "test": "bash test-smoke.sh"
+  },
+  "devDependencies": {}
+}
