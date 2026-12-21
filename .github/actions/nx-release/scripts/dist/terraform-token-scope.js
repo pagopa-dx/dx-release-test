@@ -19503,7 +19503,7 @@ function visit(schema, fnOrHandlers) {
     return h ? h(node2, rewritten) : node2;
   };
   const cache = /* @__PURE__ */ new Map();
-  function run2(s) {
+  function run(s) {
     const cached2 = cache.get(s);
     if (cached2 === RESOLVING) {
       return new $ZodLazy({
@@ -19529,21 +19529,21 @@ function visit(schema, fnOrHandlers) {
         let changed = false;
         const newShape = {};
         for (const k of keys) {
-          const mapped = run2(oldShape[k]);
+          const mapped = run(oldShape[k]);
           if (mapped !== oldShape[k])
             changed = true;
           newShape[k] = mapped;
         }
         let newCatchall = def.catchall;
         if (def.catchall) {
-          newCatchall = run2(def.catchall);
+          newCatchall = run(def.catchall);
           if (newCatchall !== def.catchall)
             changed = true;
         }
         return changed ? clone(s, { ...def, shape: newShape, catchall: newCatchall }) : s;
       }
       case "array": {
-        const mapped = run2(def.element);
+        const mapped = run(def.element);
         return mapped === def.element ? s : clone(s, { ...def, element: mapped });
       }
       case "tuple": {
@@ -19551,14 +19551,14 @@ function visit(schema, fnOrHandlers) {
         let changed = false;
         const newItems = [];
         for (const item of oldItems) {
-          const mapped = run2(item);
+          const mapped = run(item);
           if (mapped !== item)
             changed = true;
           newItems.push(mapped);
         }
         let newRest = def.rest;
         if (def.rest) {
-          newRest = run2(def.rest);
+          newRest = run(def.rest);
           if (newRest !== def.rest)
             changed = true;
         }
@@ -19566,12 +19566,12 @@ function visit(schema, fnOrHandlers) {
       }
       case "record":
       case "map": {
-        const newKey = run2(def.keyType);
-        const newVal = run2(def.valueType);
+        const newKey = run(def.keyType);
+        const newVal = run(def.valueType);
         return newKey === def.keyType && newVal === def.valueType ? s : clone(s, { ...def, keyType: newKey, valueType: newVal });
       }
       case "set": {
-        const newVal = run2(def.valueType);
+        const newVal = run(def.valueType);
         return newVal === def.valueType ? s : clone(s, { ...def, valueType: newVal });
       }
       case "union": {
@@ -19579,7 +19579,7 @@ function visit(schema, fnOrHandlers) {
         let changed = false;
         const newOptions = [];
         for (const opt of oldOptions) {
-          const mapped = run2(opt);
+          const mapped = run(opt);
           if (mapped !== opt)
             changed = true;
           newOptions.push(mapped);
@@ -19587,8 +19587,8 @@ function visit(schema, fnOrHandlers) {
         return changed ? clone(s, { ...def, options: newOptions }) : s;
       }
       case "intersection": {
-        const newLeft = run2(def.left);
-        const newRight = run2(def.right);
+        const newLeft = run(def.left);
+        const newRight = run(def.right);
         return newLeft === def.left && newRight === def.right ? s : clone(s, { ...def, left: newLeft, right: newRight });
       }
       case "optional":
@@ -19600,23 +19600,23 @@ function visit(schema, fnOrHandlers) {
       case "nonoptional":
       case "promise":
       case "success": {
-        const newInner = run2(def.innerType);
+        const newInner = run(def.innerType);
         return newInner === def.innerType ? s : clone(s, { ...def, innerType: newInner });
       }
       case "pipe": {
-        const newIn = run2(def.in);
-        const newOut = run2(def.out);
+        const newIn = run(def.in);
+        const newOut = run(def.out);
         return newIn === def.in && newOut === def.out ? s : clone(s, { ...def, in: newIn, out: newOut });
       }
       case "function": {
-        const newInput = run2(def.input);
-        const newOutput = run2(def.output);
+        const newInput = run(def.input);
+        const newOutput = run(def.output);
         return newInput === def.input && newOutput === def.output ? s : clone(s, { ...def, input: newInput, output: newOutput });
       }
       case "lazy": {
         const original = def.getter;
         const { _cachedInner, ...rest } = def;
-        return clone(s, { ...rest, getter: () => run2(original()) });
+        return clone(s, { ...rest, getter: () => run(original()) });
       }
       // A leaf by choice: `parts` are regex fragments, not data positions.
       case "template_literal":
@@ -19646,7 +19646,7 @@ function visit(schema, fnOrHandlers) {
       }
     }
   }
-  return run2(schema);
+  return run(schema);
 }
 
 // ../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/classic/deep-partial.js
@@ -19717,103 +19717,63 @@ function date4(params) {
 }
 
 // scripts/terraform-token-scope.ts
-var execFileAsync = promisify(execFile);
-var TERRAFORM_PUBLISH_EXECUTOR = "@pagopa/nx-terraform:publish";
-var MAX_REPOSITORIES = 500;
-var OptionsSchema = external_exports.record(external_exports.string(), external_exports.unknown());
-var GraphSchema = external_exports.object({
-  graph: external_exports.object({
-    nodes: external_exports.record(
-      external_exports.string(),
-      external_exports.object({
-        data: external_exports.looseObject({
-          targets: external_exports.record(
-            external_exports.string(),
-            external_exports.looseObject({
-              configurations: external_exports.record(external_exports.string(), OptionsSchema).optional(),
-              defaultConfiguration: external_exports.string().optional(),
-              executor: external_exports.string().optional(),
-              options: OptionsSchema.optional()
-            })
-          ).optional()
-        })
-      })
-    )
-  })
-});
-var AppPublisherSchema = external_exports.object({
-  githubOwner: external_exports.string().regex(/^[A-Za-z0-9-]+$/, "Invalid githubOwner"),
-  repository: external_exports.string().regex(/^[A-Za-z0-9._-]+$/, "Invalid repository")
+var GitHubName = external_exports.string().regex(/^[\w.-]+$/, "Invalid GitHub name");
+var PublishTargetSchema = external_exports.object({
+  executor: external_exports.string().optional(),
+  metadata: external_exports.object({ repository: GitHubName.optional() }).optional(),
+  options: external_exports.object({
+    githubOwner: GitHubName.optional(),
+    useGitHubAppAuthentication: external_exports.boolean().optional()
+  }).optional()
 });
 function getTerraformTokenScope(graph, projects) {
-  const { nodes } = GraphSchema.parse(graph).graph;
+  const { nodes } = external_exports.object({ graph: external_exports.object({ nodes: external_exports.record(external_exports.string(), external_exports.any()) }) }).parse(graph).graph;
   const publishers = projects.flatMap((project) => {
-    const node2 = nodes[project];
-    if (!node2) {
-      throw new Error(`Missing Nx project: ${project}`);
-    }
-    const target = node2.data.targets?.["nx-release-publish"];
-    if (target?.executor !== TERRAFORM_PUBLISH_EXECUTOR) {
+    const target = PublishTargetSchema.optional().parse(
+      nodes[project]?.data?.targets?.["nx-release-publish"]
+    );
+    if (target?.executor !== "@pagopa/nx-terraform:publish" || target.options?.useGitHubAppAuthentication !== true) {
       return [];
     }
-    const options = {
-      ...target.options,
-      ...target.defaultConfiguration && target.configurations?.[target.defaultConfiguration]
-    };
-    if (options.useGitHubAppAuthentication !== true) {
-      return [];
-    }
-    const parsed = AppPublisherSchema.safeParse(options);
-    if (!parsed.success) {
+    const owner = target.options.githubOwner;
+    const repository = target.metadata?.repository;
+    if (!owner || !repository) {
       throw new Error(
-        `Invalid Terraform publish options for ${project}: ${external_exports.prettifyError(parsed.error)}`
+        `${project} needs githubOwner and @pagopa/nx-terraform repository metadata`
       );
     }
-    return [parsed.data];
+    return [{ owner, repository }];
   });
-  if (publishers.length === 0) {
-    return void 0;
-  }
-  const owners = [...new Set(publishers.map((p) => p.githubOwner))];
-  if (owners.length !== 1) {
+  if (publishers.length === 0) return void 0;
+  const owners = [...new Set(publishers.map((p) => p.owner))];
+  if (owners.length > 1) {
     throw new Error(
-      `Terraform modules released with a GitHub App must share one GitHub owner: ${owners.join(", ")}`
+      `Terraform modules must share one GitHub owner: ${owners.join(", ")}`
     );
   }
   const repositories = [...new Set(publishers.map((p) => p.repository))];
-  if (repositories.length > MAX_REPOSITORIES) {
-    throw new Error(
-      `A GitHub App token supports at most ${MAX_REPOSITORIES} repositories`
-    );
-  }
   return { owner: owners[0], repositories };
 }
-async function readNxGraph() {
+if (import.meta.url === `file://${process.argv[1]}`) {
   const directory = await mkdtemp(join(tmpdir(), "nx-graph-"));
+  const file2 = join(directory, "graph.json");
   try {
-    const file2 = join(directory, "graph.json");
-    await execFileAsync("npx", ["nx", "graph", `--file=${file2}`]);
-    return JSON.parse(await readFile(file2, "utf8"));
+    await promisify(execFile)("npx", ["nx", "graph", `--file=${file2}`]);
+    const projects = external_exports.string().min(1).parse(process.env.projects).split(",");
+    const scope = getTerraformTokenScope(
+      JSON.parse(await readFile(file2, "utf8")),
+      projects
+    );
+    if (scope) {
+      process.stdout.write(
+        `owner=${scope.owner}
+repositories=${scope.repositories.join(",")}
+`
+      );
+    }
   } finally {
     await rm(directory, { force: true, recursive: true });
   }
-}
-async function run() {
-  const projects = external_exports.string().min(1).parse(process.env.projects).split(",");
-  const scope = getTerraformTokenScope(await readNxGraph(), projects);
-  if (scope) {
-    process.stdout.write(
-      `owner=${scope.owner}
-repositories=${scope.repositories.join(",")}
-`
-    );
-  }
-}
-if (import.meta.url === `file://${process.argv[1]}`) {
-  run().catch((err) => {
-    console.error("Unexpected error in terraform-token-scope:", err);
-    process.exit(1);
-  });
 }
 
 export { getTerraformTokenScope };
