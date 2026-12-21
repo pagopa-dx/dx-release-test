@@ -229,8 +229,6 @@ runs:
           projects="$PUBLISHER_PROJECTS" node "$ACTION_PATH/scripts/dist/terraform-token-scope.js" >> "$GITHUB_OUTPUT"
         fi
 
-        echo "published=true" >> "$GITHUB_OUTPUT"
-
     - name: Generate Terraform publish token
       id: terraform-token
       if: steps.publish.outputs.repositories != ''
@@ -252,6 +250,7 @@ runs:
 
     - name: Publish with Nx release
       if: steps.publish.outputs.projects != ''
+      id: nx-publish
       shell: bash
       env:
         NPM_CONFIG_PROVENANCE: true
@@ -261,9 +260,10 @@ runs:
       run: |
         set -euo pipefail
         npx nx release publish --projects="$PUBLISHER_PROJECTS"
+        echo "published=true" >> "$GITHUB_OUTPUT"
 
     - name: Sync Git Tags and GitHub Releases
-      if: steps.publish.outputs.published == 'true'
+      if: steps.publish.outputs.published == 'true' || steps.nx-publish.outputs.published == 'true'
       id: tags
       shell: bash
       env:
