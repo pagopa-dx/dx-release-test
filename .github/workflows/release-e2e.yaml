@@ -38,7 +38,7 @@ jobs:
           set -euo pipefail
           projects=$(npx nx show projects --withTarget nx-release-publish --json | tail -n 1 | jq -r 'sort | join(",")')
           [[ "$projects" == "dx_release_smoke_test" ]] || { echo "::error::Unexpected publishers: $projects"; exit 1; }
-          scope=$(npx nx graph --file=stdout | jq -r --arg projects "$projects" -f .github/actions/nx-release/scripts/terraform-repositories.jq)
+          scope=$(projects="$projects" node .github/actions/nx-release/scripts/dist/terraform-token-scope.js)
           expected=$'owner=pagopa-dx\nrepositories=terraform-azurerm-dx-release-smoke-test'
           [[ "$scope" == "$expected" ]] || { echo "::error::Unexpected destination: $scope"; exit 1; }
 

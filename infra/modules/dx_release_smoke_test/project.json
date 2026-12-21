@@ -1,7 +1,7 @@
 {
   "name": "dx_release_smoke_test",
   "metadata": {
-    "version": "0.1.1",
+    "version": "0.1.2",
     "description": "Fixture module used to test DX Terraform module releases. It creates no resources.",
     "provider": "azurerm"
   }
