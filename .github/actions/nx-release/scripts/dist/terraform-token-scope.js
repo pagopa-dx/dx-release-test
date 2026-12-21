@@ -19720,9 +19720,9 @@ function date4(params) {
 var GitHubName = external_exports.string().regex(/^[\w.-]+$/, "Invalid GitHub name");
 var PublishTargetSchema = external_exports.object({
   executor: external_exports.string().optional(),
-  metadata: external_exports.object({ repository: GitHubName.optional() }).optional(),
+  metadata: external_exports.object({ repository: external_exports.string().optional() }).optional(),
   options: external_exports.object({
-    githubOwner: GitHubName.optional(),
+    githubOwner: external_exports.string().optional(),
     useGitHubAppAuthentication: external_exports.boolean().optional()
   }).optional()
 });
@@ -19752,6 +19752,7 @@ function getTerraformTokenScope(graph, projects) {
     );
   }
   const repositories = [...new Set(publishers.map((p) => p.repository))];
+  [...owners, ...repositories].forEach((name) => GitHubName.parse(name));
   return { owner: owners[0], repositories };
 }
 if (import.meta.url === `file://${process.argv[1]}`) {
