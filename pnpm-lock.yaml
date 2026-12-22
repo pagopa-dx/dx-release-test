@@ -1378,7 +1378,7 @@ packages:
     engines: {node: '>=22.0.0'}
 
   '@pagopa/nx-terraform@file:vendor/pagopa-nx-terraform-0.5.17.tgz':
-    resolution: {integrity: sha512-mzMF74mOlKXtB9nmmWwhNJS7ct9cjmCK67u+0/MigTpUXlajhBuy3bHVrRONH4rztRqUeFw2bHClHgZ2dssP4g==, tarball: file:vendor/pagopa-nx-terraform-0.5.17.tgz}
+    resolution: {integrity: sha512-5SpZycnDR5rXkDL9TTJ96gGWFQ60h9y4f4/XUHGcaFmPv1IBydbZLGLEHt/PVVy4Y8Qcu2rB/+DhD/K/qrJV3Q==, tarball: file:vendor/pagopa-nx-terraform-0.5.17.tgz}
     version: 0.5.17
     engines: {node: '>=22.0.0'}
 

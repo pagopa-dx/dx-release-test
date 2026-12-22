@@ -1,5 +1,6 @@
 # Runs the candidate release flow end to end for the fixture Terraform module.
-# The guard job stops the run unless that module is the only publisher and
+# Two probe publishers check each publish invocation's credentials. The guard
+# job stops the run unless these are the only publishers and
 # terraform-azurerm-dx-release-smoke-test is the only destination.
 name: Release e2e (candidate)
 
@@ -31,15 +32,15 @@ jobs:
 
       - run: pnpm ci
 
-      - name: Require the fixture as the only publisher and destination
+      - name: Require the fixture and probes as the only publishers and destination
         env:
           NX_DAEMON: "false"
         run: |
           set -euo pipefail
           projects=$(npx nx show projects --withTarget nx-release-publish --json | tail -n 1 | jq -r 'sort | join(",")')
-          [[ "$projects" == "dx_release_smoke_test" ]] || { echo "::error::Unexpected publishers: $projects"; exit 1; }
-          scope=$(projects="$projects" node .github/actions/nx-release/scripts/dist/terraform-token-scope.js)
-          expected=$'owner=pagopa-dx\nrepositories=terraform-azurerm-dx-release-smoke-test'
+          [[ "$projects" == "dx_release_smoke_test,release-probe-scoped,release-probe-standard" ]] || { echo "::error::Unexpected publishers: $projects"; exit 1; }
+          scope=$(projects="$projects" node .github/actions/nx-release/scripts/dist/publish-token-scope.js)
+          expected=$'other-projects=release-probe-standard\ntoken-projects=dx_release_smoke_test,release-probe-scoped\nowner=pagopa-dx\nrepositories=terraform-azurerm-dx-release-smoke-test'
           [[ "$scope" == "$expected" ]] || { echo "::error::Unexpected destination: $scope"; exit 1; }
 
   release:

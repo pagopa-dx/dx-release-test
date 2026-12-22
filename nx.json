@@ -35,7 +35,7 @@
   },
   "release": {
     "versionPlans": true,
-    "projects": ["infra/modules/*"],
+    "projects": ["infra/modules/*", "tools/release-probe-*"],
     "projectsRelationship": "independent",
     "version": {},
     "changelog": {

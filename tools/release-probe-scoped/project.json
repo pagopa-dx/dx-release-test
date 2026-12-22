@@ -1,0 +1,16 @@
+{
+  "name": "release-probe-scoped",
+  "targets": {
+    "nx-release-publish": {
+      "executor": "nx:run-commands",
+      "dependsOn": [{ "target": "nx-release-publish", "projects": ["release-probe-standard"] }],
+      "metadata": {
+        "githubToken": {
+          "owner": "pagopa-dx",
+          "repository": "terraform-azurerm-dx-release-smoke-test"
+        }
+      },
+      "options": { "command": "sh tools/check-publish-env.sh scoped" }
+    }
+  }
+}
