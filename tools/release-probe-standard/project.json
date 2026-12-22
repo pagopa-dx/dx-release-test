@@ -1,0 +1,10 @@
+{
+  "name": "release-probe-standard",
+  "targets": {
+    "nx-release-publish": {
+      "executor": "nx:run-commands",
+      "dependsOn": [{ "target": "nx-release-publish", "projects": ["dx_release_smoke_test"] }],
+      "options": { "command": "sh tools/check-publish-env.sh standard" }
+    }
+  }
+}

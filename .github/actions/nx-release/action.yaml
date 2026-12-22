@@ -9,10 +9,10 @@ inputs:
     description: "GitHub App slug associated with github-token"
     required: true
   app-client-id:
-    description: "GitHub App client ID for Terraform releases"
+    description: "GitHub App client ID for scoped publish tokens"
     required: false
   app-private-key:
-    description: "GitHub App private key for the Terraform publish token"
+    description: "GitHub App private key for scoped publish tokens"
     required: false
   base-branch:
     description: "Base branch where release flow runs"
@@ -224,13 +224,14 @@ runs:
         if [[ -n "${BUILD_PROJECTS:-}" ]]; then
           npx nx run-many --target=build --projects="$BUILD_PROJECTS"
         fi
-        echo "projects=$PUBLISHER_PROJECTS" >> "$GITHUB_OUTPUT"
         if [[ "$USE_APP" == "true" ]]; then
-          projects="$PUBLISHER_PROJECTS" node "$ACTION_PATH/scripts/dist/terraform-token-scope.js" >> "$GITHUB_OUTPUT"
+          projects="$PUBLISHER_PROJECTS" node "$ACTION_PATH/scripts/dist/publish-token-scope.js" >> "$GITHUB_OUTPUT"
+        else
+          echo "other-projects=$PUBLISHER_PROJECTS" >> "$GITHUB_OUTPUT"
         fi
 
-    - name: Generate Terraform publish token
-      id: terraform-token
+    - name: Generate scoped publish token
+      id: publish-token
       if: steps.publish.outputs.repositories != ''
       uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
       with:
@@ -240,8 +241,8 @@ runs:
         repositories: ${{ steps.publish.outputs.repositories }}
         permission-contents: write
 
-    - name: Explain Terraform token failure
-      if: failure() && steps.terraform-token.outcome == 'failure'
+    - name: Explain scoped publish token failure
+      if: failure() && steps.publish-token.outcome == 'failure'
       shell: bash
       env:
         OWNER: ${{ steps.publish.outputs.owner }}
@@ -249,21 +250,35 @@ runs:
       run: echo "::error::Check that these repositories exist under $OWNER and grant the App Contents write access to them - $REPOS"
 
     - name: Publish with Nx release
-      if: steps.publish.outputs.projects != ''
+      if: steps.publish.outputs.other-projects != ''
       id: nx-publish
       shell: bash
       env:
         NPM_CONFIG_PROVENANCE: true
         GH_TOKEN: ${{ inputs.github-token }}
-        NX_TERRAFORM_GITHUB_TOKEN: ${{ steps.terraform-token.outputs.token }}
-        PUBLISHER_PROJECTS: ${{ steps.publish.outputs.projects }}
+        PUBLISHER_PROJECTS: ${{ steps.publish.outputs.other-projects }}
       run: |
         set -euo pipefail
         npx nx release publish --projects="$PUBLISHER_PROJECTS"
         echo "published=true" >> "$GITHUB_OUTPUT"
 
+    # Only these publishers get the scoped token, and they never get GH_TOKEN.
+    - name: Publish with scoped GitHub token
+      if: steps.publish.outputs.token-projects != ''
+      id: nx-publish-scoped
+      shell: bash
+      env:
+        NX_RELEASE_PUBLISH_GITHUB_TOKEN: ${{ steps.publish-token.outputs.token }}
+        PUBLISHER_PROJECTS: ${{ steps.publish.outputs.token-projects }}
+      run: |
+        set -euo pipefail
+        # Drops a GH_TOKEN inherited from the caller's workflow or job env.
+        unset GH_TOKEN GITHUB_TOKEN
+        npx nx release publish --projects="$PUBLISHER_PROJECTS"
+        echo "published=true" >> "$GITHUB_OUTPUT"
+
     - name: Sync Git Tags and GitHub Releases
-      if: steps.publish.outputs.published == 'true' || steps.nx-publish.outputs.published == 'true'
+      if: steps.publish.outputs.published == 'true' || steps.nx-publish.outputs.published == 'true' || steps.nx-publish-scoped.outputs.published == 'true'
       id: tags
       shell: bash
       env:
